@@ -1,0 +1,818 @@
+\documentclass[12pt, letterpaper]{article}
+\usepackage{amsmath, amssymb, amscd, amsthm, amsfonts}
+\usepackage{graphicx} % Required for inserting images
+\usepackage{minted}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, angles, quotes}
+\usepackage{url}
+\usepackage{algorithm2e}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage{natbib}
+\usepackage{yhmath}
+
+\clubpenalty=10000
+\widowpenalty=10000
+\displaywidowpenalty=10000
+
+\oddsidemargin 0pt
+\evensidemargin 0pt
+\marginparwidth 40pt
+\marginparsep 10pt
+\topmargin -20pt
+\headsep 10pt
+\textheight 8.7in
+\textwidth 6.65in
+\linespread{1.2}
+% 10 lines between sections, 3 between elements/paragraphs, 1 for stuff within the same element
+
+
+
+
+
+
+
+
+
+
+% Title/Author Names/Date
+\newcommand{\Antonis}{Antonis~Gavras}
+\newcommand{\Dylan}{Dylan~Bucicchia}
+\newcommand{\Yoav}{Yoav~Goldstein}
+
+\title{\Huge \textbf{PySplanner}: A Spline Path Planner and Follower for LEGO SPIKE Prime and EV3 Robots }
+\author{
+    \Antonis \thanks{Corresponding author: antonios.gavras@gmail.com} \\
+    \and
+    \Yoav \\
+    \and
+    \Dylan
+}
+\date{November 2026}
+
+
+
+
+
+
+
+
+
+
+\begin{document}
+\maketitle
+\vfill
+\begin{abstract}
+PySplanner is a web-based path planner and path following code generator designed for LEGO\textsuperscript{\textregistered} SPIKE Prime or EV3 robots. Through the planner, the user can create waypoints on a cartesian plane and control their tangent vectors. Based on this data, the planner generates the formula of each parametric Cubic Hermite spline segment that connects consecutive waypoints. After the user has completed their desired path, the function formulas are imported into the robot as part of the path following code. While the code runs, an odometry-based localization algorithm is used so that the robot position is constantly known. To ensure that the robot follows the path, PySplanner uses the pure pursuit algorithm in combination with a lookahead point on the spline. Lastly, speed control is used to smoothly adjust the speed based on the curvature of the path and to keep acceleration and speed within their limitations. PySplanner aims to simplify the implementation of autonomous path following for LEGO\textsuperscript{\textregistered} robotics competitors. 
+\vspace{15mm}
+\end{abstract}
+
+
+
+
+
+
+
+
+
+
+\section{Introduction}
+The LEGO\textsuperscript{\textregistered} robotics community is well-established worldwide. Well-known global competitions are hosted annually (e.g.\ FIRST\textsuperscript{\textregistered} LEGO\textsuperscript{\textregistered} League, World Robot Olympiad, RoboCup Junior) with hundreds of thousands of participants. Existing programming environments lack advanced path planning capabilities. There is no visual representation of the path, leading to a time-consuming trial and error process. In addition, due to the lack of a localization system, paths are limited to simple maneuvers such as straight lines and rotations.
+
+
+
+PySplanner is designed to offer users an easy and accessible solution to all of these problems. Through the path planner, the user is able to visually observe and create paths. Selecting desired robot destinations is done by inserting waypoints, which the planner automatically connects using parametric Cubic Hermite splines. The user is provided with direct control over the tangent angle and tangent magnitude of each waypoint, allowing maximum customization over the path shape. It is possible for the user to have multiple routes within the same code through a specially designed selection menu. Afterwards, the paths are transferred to the robot as part of the path following code, which is executed within the Pybricks firmware. 
+
+
+
+To ensure that the robot follows the generated path accurately, an odometry-based localization algorithm is used to keep track of the robot's planar position. This algorithm utilizes the built-in motor rotary encoders and IMU. The robot follows each spline segment separately to reduce computational complexity. Pure pursuit is used as the path following algorithm, offering smooth and efficient path following. The lookahead point search is optimized using the previous lookahead point, reducing computational cost. To ensure that the speed of the robot adjusts based on the tightness of the path, the curvature formula is evaluated at the lookahead point. The speed is adjusted accordingly, ensuring it remains within predefined limitations.
+
+
+
+Establishing PySplanner in LEGO\textsuperscript{\textregistered} robotics competitions can offer significant advantages in the field. Robot maneuvers will be significantly more versatile and development time will be used more efficiently. Furthermore, the visual representation of robot routes will lead to a more intuitive and interactive environment for the user. Most importantly, competitors will gain access to a technology that has been widely available in non-LEGO\textsuperscript{\textregistered} competitions for a long time (e.g.\ Pedro Pathing, EZTemplate, RoadRunner, Choreo, PathPlanner), enabling a smoother transition between these competitions.
+
+
+
+This paper explains in detail the mathematics of all PySplanner functions, and includes examples written in pseudo-code. The paper is organized as follows: Spline Formulation, Sensor Odometry, Odometry-Based Localization, Lookahead Point Approximation, Pure Pursuit, Curvature Evaluation, Speed Control, and Testing and Results.
+
+
+
+
+
+
+
+
+
+
+\section{Spline Formulation}
+\label{sec:spline_formulation}
+Splines are piecewise polynomial functions frequently used in engineering for path planning. They consist of polynomial segments connected at joints, maintaining a specified level of continuity, where $C^n$ continuity denotes that the function is continuous up to its $n$-th derivative. Splines are particularly useful due to their computational efficiency, accuracy of evaluation, and ability to approximate complex shapes through curve fitting \cite{farin2002}. There exist many different representations of splines, but the most suitable for PySplanner is the piecewise cubic Hermite spline  \cite{farin2002}, structured to guarantee $C^1$ continuity.
+
+
+
+The piecewise cubic Hermite spline is composed of segments, each determined by a pair of consecutive control points ($\mathbf{P}_i$,$\mathbf{P}_{i+1}$) and their associated tangent vectors ($\mathbf{m}_i$,$\mathbf{m}_{i+1}$), where $\mathbf{P}_i,\mathbf{m}_i \in \mathbb{R}^2$. Each segment passes directly through its control points, allowing the desired path to be specified intuitively, while the associated tangents can be set manually, providing additional control over the curve's shape. Furthermore, these characteristics allow for local control, meaning that modifying one waypoint does not alter the shape of the entire spline. Each cubic Hermite spline segment is defined on the unit interval $t \in [0,1]$ by 
+\begin{equation}
+   \mathbf{p}_i(t) = 
+  \begin{bmatrix}
+     t^3 & t^2 & t & 1
+  \end{bmatrix}
+     \mathbf{M}_H
+  \begin{bmatrix}
+     \mathbf{P}_i \\
+     \mathbf{P}_{i+1} \\
+     \mathbf{m}_i \\
+     \mathbf{m}_{i+1}
+  \end{bmatrix}
+  \label{eq:hermite_function}
+\end{equation}
+where $\mathbf{p}_i(t) \in \mathbb{R}^2$, and $\mathbf{M}_H$ is the constant $4\times4$ Hermite basis matrix
+\[
+\mathbf{M}_H = 
+  \begin{bmatrix}
+  \phantom{-}2 & -2 & \phantom{-}1 & \phantom{-}1 \\
+  -3 & \phantom{-}3 & -2 & -1 \\
+  \phantom{-}0 & \phantom{-}0 & \phantom{-}1 & \phantom{-}0 \\
+   \phantom{-}1 & \phantom{-}0 & \phantom{-}0 & \phantom{-}0
+  \end{bmatrix}
+\]
+such that it satisfies the requirements $\mathbf{p}_i(0) = \mathbf{P}_i$, $\mathbf{p}_i(1) = \mathbf{P}_{i+1}$, $\mathbf{p}_i'(0) = \mathbf{m}_i$, and $\mathbf{p}_i'(1) = \mathbf{m}_{i+1}$ as presented in Figure~\ref{hermite_spline}.
+
+
+
+Each control point is decomposed into its corresponding coordinates as $ \mathbf{P}_i = (x_i , y_i ) $, while each tangent vector is defined by its magnitude and angle as
+\[ 
+\mathbf{m}_i = \|\mathbf{m}_i\| ( \cos\theta_i , \sin\theta_i ) = (m_{i,x} , m_{i,y})
+\]
+The angle $\theta_i$ determines the tangent direction of the curve at the control point $\mathbf{P}_i$, while the magnitude $\|\mathbf{m}_i\|$ determines the curve's sharpness near that point. For a smooth transition between segments, the tangent may be set based on neighboring control points, with one such choice being $\mathbf{m}_i = (m_{i,x} , m_{i,y}) = \frac{1}{2} (\mathbf{P}_{i+1} - \mathbf{P}_{i-1})$, a method used in Catmull-Rom splines \cite{catmullrom1974}. 
+
+
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[scale=1, >={Stealth}]
+
+% Define Variables
+\def\vectorscale{0.1}
+
+\def\Pxprev{0} 
+\def\Pyprev{0}
+\def\mxprev{-10}
+\def\myprev{5}
+
+\def\Px{4} 
+\def\Py{1}
+\def\mx{10}
+\def\my{-4}
+
+\def\Pxnext{12}
+\def\Pynext{2}
+\def\mxnext{-15}
+\def\mynext{7}
+
+% Spline Segment 1
+\draw[domain=0:1, samples=100, variable=\t]
+plot(
+    {\t*\t*\t* (2*\Pxprev -2*\Px + \mxprev + \mx) 
+    +\t*\t* (-3*\Pxprev +3*\Px -2*\mxprev -\mx)
+    + \t*\mxprev
+    + \Pxprev}
+    ,
+    {\t*\t*\t* (2*\Pyprev -2*\Py + \myprev + \my) 
+    +\t*\t* (-3*\Pyprev +3*\Py -2*\myprev -\my)
+    + \t*\myprev
+    + \Pyprev}
+);
+
+% Spline Segment 2
+\draw[domain=0:1, samples=100, variable=\t]
+plot(
+    {\t*\t*\t* (2*\Px -2*\Pxnext + \mx + \mxnext) 
+    +\t*\t* (-3*\Px +3*\Pxnext -2*\mx -\mxnext)
+    + \t*\mx
+    + \Px}
+    ,
+    {\t*\t*\t* (2*\Py -2*\Pynext + \my + \mynext) 
+    +\t*\t* (-3*\Py +3*\Pynext -2*\my -\mynext)
+    + \t*\my
+    + \Py}
+);
+
+% Tangent vectors
+\draw[->, very thick] (\Pxprev , \Pyprev) -- (\Pxprev+\vectorscale*\mxprev , \Pyprev+\vectorscale*\myprev) node[left] {$\mathbf{m}_{i-1}$};
+\draw[->, very thick] (\Px , \Py) -- (\Px+\vectorscale*\mx , \Py+\vectorscale*\my) node[below] {$\mathbf{m}_i$};
+\draw[->, very thick] (\Pxnext , \Pynext) -- (\Pxnext+\vectorscale*\mxnext , \Pynext+\vectorscale*\mynext) node[above right] {$\mathbf{m}_{i+1}$};
+
+% Waypoints
+\filldraw[black] (\Pxprev,\Pyprev) circle (2pt) node[above right] {$\mathbf{P}_{i-1}$};
+\filldraw[black] (\Px,\Py) circle (2pt) node[above] {$\mathbf{P}_i$};
+\filldraw[black] (\Pxnext,\Pynext) circle (2pt) node[above right] {$\mathbf{P}_{i+1}$};
+
+\end{tikzpicture}
+\caption{Connected cubic Hermite spline segments}
+\label{hermite_spline}
+\end{figure}
+
+
+
+Multiplying the matrices in Equation~\eqref{eq:hermite_function} and grouping terms by each power of $t$ gives the expanded polynomial form
+\begin{equation}
+\mathbf{p}_i(t) = 
+t^3(2\mathbf{P}_i - 2\mathbf{P}_{i+1} + \mathbf{m}_i + \mathbf{m}_{i+1}) 
++
+t^2(-3\mathbf{P}_i +3\mathbf{P}_{i+1} - 2\mathbf{m}_i - \mathbf{m}_{i+1})
++
+t\mathbf{m}_i
++
+\mathbf{P}_i
+\label{eq:grouped_hermite_function}
+\end{equation}
+This expanded form is computationally more efficient to evaluate than the matrix form, since the coefficients depend solely on the fixed control points and tangents. This allows them to be precomputed once per segment, leaving only a simple polynomial evaluation in $t$.
+
+
+
+Each cubic Hermite spline segment is parametric, meaning that it can be expressed as $\mathbf{p}_i(t) = (x_i(t),y_i(t))$ for every $t \in [0,1]$. Decomposing $\mathbf{p}_i(t)$ into its coordinate components allows each to be evaluated independently using simple scalar polynomial arithmetic, which is well suited to the limited computational resources of the robot's onboard hardware. By applying the polynomial structure, these components are written as
+\begin{align*}
+x_i(t) &= a_{i,x} t^3 + b_{i,x} t^2 + c_{i,x} t + d_{i,x}  &  y_i(t) &= a_{i,y} t^3 + b_{i,y} t^2 + c_{i,y} t + d_{i,y} 
+\end{align*}
+where $x_i(t),y_i(t) \in \mathbb{R}$ and the coefficients follow directly from the decomposition in Equation~\eqref{eq:grouped_hermite_function} as
+\begin{align*}
+    a_{i,x} &= 2x_i - 2x_{i+1} + m_{i,x} + m_{i+1,x}  &  a_{i,y} &= 2y_i - 2y_{i+1} + m_{i,y} + m_{i+1,y} \\
+    b_{i,x} &= -3x_i + 3x_{i+1} - 2m_{i,x} - m_{i+1,x}  &  b_{i,y} &= -3y_i + 3y_{i+1} - 2m_{i,y} - m_{i+1,y} \\
+    c_{i,x} &= m_{i,x}  &  c_{i,y} &= m_{i,y} \\
+    d_{i,x} &= x_i  &  d_{i,y} &= y_i 
+\end{align*}
+
+
+
+The individually defined spline segments can now be combined into a single piecewise cubic Hermite function spanning the entire path. For $n$ spline segments, where $\mathbf{p}_i$ denotes the $i$-th segment, the combined function $\mathbf{p}(\tau)$ is defined over $\tau \in [0,n]$ as 
+\begin{equation}
+\mathbf{p}(\tau) = \mathbf{p}_i(\tau - (i-1)) \text{ for } \tau \in [i-1,i]
+\label{eq:piecewise_spline}
+\end{equation}
+Since each $\mathbf{p}_i(t)$ is parametric, the combined function $\mathbf{p}(\tau)$ is parametric as well, and the same cubic piecewise structure applies to $x(\tau)$ and $y(\tau)$ individually. Their derivatives therefore follow directly by standard polynomial differentiation.
+
+
+
+
+
+
+
+
+
+
+\section{Sensor Odometry}
+\label{sec:sensor_odometry}
+The hardware of LEGO\textsuperscript{\textregistered} SPIKE Prime and EV3 robots includes two sensors that are utilized by PySplanner \cite{pybricks_docs}. Specifically, the built-in IMU combined with the motor rotary encoders is used to track the robot's trajectory over time, a process detailed further in Section~\ref{sec:localization}. That said, the data captured by these sensors has a different format from the one required by the mathematical expressions. Consequently, the sensor data must first be adjusted to match the required format before it can be used.
+
+
+
+The motor rotary encoders return the angle each motor has rotated in degrees \cite{pybricks_docs}, and are reset to zero at the start of each route to avoid accumulated error. For odometry-based localization, these angular readings must be converted into linear distance in millimeters. The trajectory lengths $s_R$ and $s_L$, traveled by the right and left wheel respectively, are computed using the wheel radius $r_w$ and the arc length formula $\displaystyle s_R =  \frac{\phi_R \pi r_w}{180^\circ} $, $ \displaystyle  s_L = \frac{\phi_L \pi r_w}{180^\circ} $, where $\phi_R$, $\phi_L$ are the sensor readings. The trajectory length of the midpoint of the wheel axle is then given by the average of the trajectory lengths of the two wheels as
+\[
+s = \frac{s_R + s_L}{2}
+\]
+
+
+
+The Pybricks IMU heading uses a clockwise bearing convention measured in degrees \cite{pybricks_docs} (Figure~\ref{fig:imu_heading_convention}), while the algorithms in this paper follow the standard mathematical convention, measured in radians counterclockwise from the positive x-axis (Figure~\ref{fig:global_heading_convention}). Therefore, a conversion is applied
+\[ 
+\psi = \psi_0 - \frac{\pi}{180}\psi_{IMU}  
+\]
+where $\psi_{IMU}$ is reset to zero at the start of each route, and $\psi_0$ is the initial global heading of the robot, measured in radians. The trajectory length $s$ and the converted heading $\psi$ are now expressed in the required units and convention, and can be used throughout the algorithms presented in this paper.
+
+
+
+\begin{figure}[H]
+\begin{minipage}{0.45\textwidth}
+\centering
+\begin{tikzpicture}[scale=1.3, >={Stealth}]
+
+% Robot
+\filldraw[color=red!70, fill=red!5, very thick](-1,-1) rectangle (1,1);
+\draw[fill=black] (-1.3, 0.6) rectangle (-1, -0.6);
+\draw[fill=black] (1.3, 0.6) rectangle (1, -0.6);
+\draw[fill=gray!30, draw=gray!80] (0, 0.6) circle (0.2);
+
+% Diraction Arrows
+\draw[thick, ->] (-0.1 , 1.1) arc (0:110:1.2);
+\draw[thick, ->] (0.1 , 1.1) arc (0:-110:-1.2); 
+
+% Signs
+\node[red] at (1.3 , 1.7){$+$};
+\node[red] at (-1.3 , 1.7){$-$};
+
+\end{tikzpicture}
+\caption{IMU heading convention}
+\label{fig:imu_heading_convention}
+\end{minipage}
+\hfill
+\begin{minipage}{0.45\textwidth}
+\centering
+\begin{tikzpicture}[scale=0.7, >={Stealth}]
+
+% Define Variables
+\def\directionVectorRadius{4}
+\def\rotation{40}
+
+% Axis
+\draw[black, thick, ->] (0,0) -- (0 , 4.6);
+\node[right] at (0 , 4.6){$y$};
+\draw[black, thick, ->] (0,0) -- (8 , 0);
+\node[above] at (8 , 0){$x$};
+
+% Robot and Heading Vector
+\begin{scope}[rotate=\rotation - 90]
+\draw[black, thick,->] (0,0) -- (0,\directionVectorRadius);
+\filldraw[color=red!70, fill=red!5, very thick](-1,-1) rectangle (1,1);
+\draw[fill=black] (-1.3, 0.6) rectangle (-1, -0.6);
+\draw[fill=black] (1.3, 0.6) rectangle (1, -0.6);
+\draw[fill=gray!30, draw=gray!80] (0, 0.6) circle (0.2);
+\end{scope}
+
+% Angle and Node
+\draw[red, ->] (0.7*\directionVectorRadius , 0) arc (0:\rotation:0.7*\directionVectorRadius);
+\node[red] at (0.85*\directionVectorRadius , 0.3*\directionVectorRadius){$+\psi$};
+ 
+\end{tikzpicture}
+\caption{Global heading convention}
+\label{fig:global_heading_convention}
+\end{minipage}
+\end{figure}
+
+
+
+
+
+
+
+
+
+
+\section{Odometry-Based Localization}
+\label{sec:localization}
+For a fully functional trajectory tracking algorithm, the inclusion of localization is essential, as it allows the robot to keep track of its position on the movement plane. There exist many advanced technologies and algorithms with which this can be achieved \cite{siegwart2011mobilerobots}, yet the LEGO\textsuperscript{\textregistered} hardware has limited capabilities, making the sensors described in Section~\ref{sec:sensor_odometry} the only ones that can be reliably used for localization. Given these constraints, an odometry-based localization algorithm is the most suitable choice, as it relies directly on this sensor data to estimate the robot's position over time.
+
+
+
+The trajectory between consecutive sensor readings can be approximated using a circular arc, which is exact for a differential-drive robot with constant wheel speeds \cite{siegwart2011mobilerobots}. Although a transient acceleration phase occurs at each speed change, the speed control algorithm described in Section~\ref{sec:speed_control} minimizes it, allowing the circular arc model to be applied throughout.
+
+
+
+Let  $\mathbf{P}_{k}$ and $\mathbf{P}_{k+1}$ be consecutive sensor reading positions connected by a circular arc whose tangent coincides with the robot's heading at each point, as shown in Figure~\ref{fig:arc_localization}. Then the arc $\wideparen{\mathbf{P}_{k} \mathbf{P}_{k+1}}$  is part of a circle $(\mathbf{O},\rho)$, where $\mathbf{O}$ is the Instantaneous Center of Curvature (ICC) \cite{siegwart2011mobilerobots} and the chord length $\overline{\mathbf{P}_{k} \mathbf{P}_{k+1}}$ is equal to the magnitude of the displacement vector $\|\Delta\mathbf{r}_k\|$.
+
+
+
+\begin{figure}[H]
+\begin{minipage}{0.45\textwidth}
+\centering
+\begin{tikzpicture}[scale=1.2, >={Stealth}]
+
+% Defining Variables
+\def\r{5}
+\def\startangle{60}
+\def\endangle{-25}
+\def\vectorlength{1}
+
+% Radii, Arc, Chord
+\draw[gray, thick] (0,0) -- ({\r*cos(\startangle)} , {\r*sin(\startangle)});
+\draw[gray, thick] (0,0) -- ({\r*cos(\endangle)} , {\r*sin(\endangle)});
+\draw ({\r*cos(\startangle)} , {\r*sin(\startangle)}) arc[start angle=\startangle, end angle=\endangle, radius=\r cm];
+\draw[gray, thin, dashed] ({\r*cos(\startangle)} , {\r*sin(\startangle)}) -- ({\r*cos(\endangle)} , {\r*sin(\endangle)});
+
+% Starting Point, Ending Point, Instantaneous Center of Curvature
+\filldraw ({\r*cos(\endangle)} , {\r*sin(\endangle)}) circle (3pt) node[below right]{$\mathbf{P}_{k}$};
+\filldraw ({\r*cos(\startangle)} , {\r*sin(\startangle)}) circle (3pt) node[above right]{$\mathbf{P}_{k+1}$};
+\filldraw (0,0) circle (1.8pt) node[above left]{$\mathbf{O}$};
+
+% Trajectory Vectors
+\draw[->, thick] ({\r*cos(\startangle)},{\r*sin(\startangle)})   --   ({\r*cos(\startangle) + \vectorlength*cos(90 + \startangle)} , {\r  *sin(\startangle) + \vectorlength * sin(90 + \startangle) });
+\draw[->, thick] ({\r*cos(\endangle)},{\r*sin(\endangle)})   --   ({\r*cos(\endangle) + \vectorlength*cos(90 + \endangle)} , {\r  *sin(\endangle) + \vectorlength * sin(90 + \endangle) });
+
+% Angular Displacement
+\draw [thin]({0.10*\r*cos(\startangle)} , {0.10*\r*sin(\startangle)}) arc[start angle=\startangle, end angle=\endangle, radius=0.10*\r cm]; 
+\node at ({0.35*\r*cos(\startangle)} , 0.04*\r) {$\Delta\psi$};
+
+\end{tikzpicture}
+\caption{Circular arc model for odometry between consecutive sensor readings.}
+\label{fig:arc_localization}
+\end{minipage}
+\hfill
+\begin{minipage}{0.5\textwidth}
+
+Finding the arc radius $\rho$ can be achieved by applying the arc length formula
+\[ 
+\rho = \frac{\Delta s}{\Delta\psi} 
+\]
+where $\Delta s$ is the arc length, equal to the trajectory length, and $\Delta\psi$ is the robot's angular displacement. Using this radius, the chord length is given by 
+\[ 
+\|\Delta\mathbf{r}_k\| = 2\rho \sin\!\left( \frac{\Delta\psi}{2} \right) 
+\]
+
+Since the robot travels along a circular arc, the chord 
+$\Delta\mathbf{r}_k$ is directed along the average heading $\bar{\psi}$ of the arc, where
+\[ 
+\bar{\psi} = \psi_k + \frac{\Delta \psi}{2} 
+\]
+The displacement vector $\Delta\mathbf{r}_k$ is thus fully determined by its magnitude $\|\Delta\mathbf{r}_k\|$ and angle $\bar{\psi}$.
+\end{minipage}
+\end{figure}
+
+
+
+The displacement vector decomposes into two Cartesian components $\Delta\mathbf{r}_k = \bigl(\begin{smallmatrix} \Delta x_k \\ \Delta y_k \end{smallmatrix}\bigr)$, representing the robot's displacement along each axis. Calculating these components follows from the standard vector decomposition
+\[
+\Delta x_k = \|\Delta\mathbf{r}_k\|  \cos( \bar{\psi} )
+\]
+\[
+\Delta y_k = \|\Delta\mathbf{r}_k\|  \sin( \bar{\psi} )
+\]
+ which are then applied to the robot's previous global coordinates to update its position, such that $(x_R,y_R) = (x_{k+1} , y_{k+1}) = (x_{k} + \Delta x_k , y_{k} + \Delta y_k)$.
+
+
+
+For sufficiently small $|\Delta\psi|$, the starting and ending heading are approximately identical and as a result $\bar{\psi} \approx \psi_{k} \approx \psi_{k+1}$. Consequently, the arc between $\mathbf{P}_{k}$ and $\mathbf{P}_{k+1}$ is approximately straight, and therefore $ \| \Delta \mathbf{r}_k \| \approx \Delta s $. The localization equations can thus be simplified by using the trajectory length as an approximation for the magnitude of the displacement vector, while retaining the use of the average heading $\bar{\psi}$. Selecting the positive threshold $\varepsilon_{\Delta \psi}$ below which this approximation is applied is left to user preference since results may vary per robot. 
+%Notably, the approximation is exact for $\Delta\psi = 0$, since a zero heading change means the robot has traveled in a straight line.
+
+
+
+
+
+
+
+
+
+
+\section{Lookahead Point Approximation}
+\label{sec:lookahead_point_approximation}
+The path-tracking algorithm described in Section~\ref{sec:pure_pursuit} utilizes a lookahead point $\mathbf{p}(\tau_L)$ on the spline, located at a distance $L$ from the robot's position $(x_R,y_R)$. This lookahead point is approximated using the Newton-Raphson method \cite{burden2015numerical}, which applies repeated iterations to generate successively better approximations to a root of a function. The lookahead parameter $\tau_L$ is therefore found by defining the residual function
+\[ 
+f(\tau) = (x(\tau) - x_R)^2 + (y(\tau) - y_R)^2 - L^2
+\]
+and solving for the value $\tau = \tau_L$ such that $f(\tau_L)=0$, where squared distance is used to avoid the computationally expensive square root operations.
+
+
+
+The Newton-Raphson method states that given a current approximation $\tau_n$, a better approximation can be obtained by using the formula $\displaystyle \tau_{n+1} = \tau_n - \frac{f(\tau_n)}{f'(\tau_n)}$. Applying this to the residual function $f$ yields the expression
+\[
+\tau_{n+1} = \tau_n - \frac{(x(\tau_n) - x_R)^2 + (y(\tau_n) - y_R)^2 - L^2}{ 2(x(\tau_n) - x_R)x'(\tau_n) + 2(y(\tau_n) - y_R)y'(\tau_n)}
+\]
+where the $C^1$ continuity of the spline (Section~\ref{sec:spline_formulation}) prevents abrupt changes between successive iterations. The iterative process terminates once $| f(\tau_n) | < \varepsilon_f$ or after $N_{\max}$ iterations, whichever occurs first, where $\varepsilon_f$ is a preset residual tolerance and $N_{\max}$ is the maximum number of allowed iterations. 
+
+
+
+Due to the robot's high control loop frequency (Section \ref{sec:testing_and_results}), the displacement between consecutive cycles is negligible, and the updated lookahead point does not shift far along the curve. Consequently, using the lookahead point found during the previous control cycle as the initial estimate $\tau_0$ leads to fast convergence. At the start of each route, since no previous cycle exists, $\tau_0$ is instead found by the planner via discrete sampling \cite{burden2015numerical}, avoiding the iteration converging to an undefined or invalid solution.
+
+
+
+
+
+
+
+
+
+
+\section{Pure Pursuit}
+\label{sec:pure_pursuit}
+For the robot to follow the predefined path, PySplanner employs the Pure Pursuit algorithm~\cite{coulter1992pure}, which is frequently used in robotics and autonomous driving due to its simplicity and robustness. The algorithm calculates the steering curvature required to guide the robot toward a lookahead point, selected along the predefined path using the method described in Section~\ref{sec:lookahead_point_approximation}. Since the algorithm requires the position of the lookahead point relative to the robot's frame of reference, a coordinate transformation is applied before it can be used.
+
+
+
+\begin{figure}[H]
+\begin{minipage}{0.45\textwidth}
+\centering
+\begin{tikzpicture}[scale=0.54, >={Stealth}]
+
+% Defining Variables
+\def\targetX{6}
+\def\targetY{12}
+\def\robotAngle{30}
+\def\headingVectorRadius{3.5}
+
+% Axis
+\draw[black, thick, ->] (0,0) -- (1.9*\targetX, 0);
+\draw[black, thick, ->] (0,0) -- (0 , 1.2*\targetY);
+
+% Target Triangle (Global Frame)
+\draw[black,thin] (\targetX,0) -- (\targetX,\targetY);
+\draw[black,thick] (0,0) -- (\targetX,\targetY);
+\filldraw (\targetX,\targetY) circle (0.2) node[above right]{$\mathbf{T}$};
+
+% Target Triangle (Robot Frame)
+\pgfmathsetmacro{\robotFramePointX}{cos(\robotAngle) * cos(atan2(\targetY,\targetX) - \robotAngle) * sqrt(\targetX*\targetX + \targetY*\targetY)}
+\pgfmathsetmacro{\robotFramePointY}{sin(\robotAngle) * cos(atan2(\targetY,\targetX) - \robotAngle) * sqrt(\targetX*\targetX + \targetY*\targetY)}
+\draw[black, dashed] (0,0) -- (\robotFramePointX,\robotFramePointY);
+\draw[black, dashed] (\targetX,\targetY) -- (\robotFramePointX,\robotFramePointY);
+\filldraw (\robotFramePointX,\robotFramePointY) circle (0.2);
+
+% Robot and Heading Vector   
+\begin{scope}[rotate=\robotAngle-90]
+\draw[black, very thick,->] (0,0) -- (0,\headingVectorRadius);
+\filldraw[color=red!70, fill=red!5, very thick](-1,-1) rectangle (1,1);
+\draw[fill=black] (-1.3, 0.6) rectangle (-1, -0.6);
+\draw[fill=black] (1.3, 0.6) rectangle (1, -0.6);
+\draw[fill=gray!30, draw=gray!80] (0, 0.6) circle (0.2);
+\end{scope}
+
+% Robot Angle
+\draw[red, ->] (0.7*\headingVectorRadius , 0) arc (0:\robotAngle:0.7*\headingVectorRadius);
+\node[black] at (0.85*\headingVectorRadius , 0.25*\headingVectorRadius){$\psi$};
+
+% Target Angle
+\pgfmathsetmacro{\targetAngle}{atan2(\targetY,\targetX)}
+\draw[red, ->] (1.2*\headingVectorRadius , 0) arc (0:\targetAngle:1.2*\headingVectorRadius);
+\node[black] at (1*\headingVectorRadius , 1*\headingVectorRadius){$\theta_T$};
+
+\end{tikzpicture}
+% Caption and Label
+\caption{Frame transformation of the target point from the world frame to the robot's frame.} 
+\label{fig:target_point_frame_transition}
+\end{minipage}
+\hfill
+\begin{minipage}{0.5\textwidth}
+
+Let $(x_R,y_R)$ and $(x_T,y_T)$ denote the global coordinates of the robot and the target point, respectively. The coordinate differences between these points, expressed in the world frame, are  
+\[
+{}^W\Delta x = x_T - x_R 
+\]
+\[
+{}^W\Delta y = y_T - y_R
+\]
+
+The magnitude of the displacement vector follows directly from the Pythagorean theorem as $\|\Delta\mathbf{r}\| = \sqrt{\left({}^W\Delta x\right)^2 + \left({}^W\Delta y\right)^2}$. The coordinates of the target point in the robot's frame of reference are then obtained from the dashed right triangle, shown in Figure~\ref{fig:target_point_frame_transition}, as
+\[
+{}^R \Delta x = \| \Delta \mathbf{r} \| \cos(\theta_T - \psi)
+\]
+\[
+{}^R \Delta y = \| \Delta \mathbf{r} \| \sin(\theta_T - \psi)
+\]
+where $\psi$ is the robot's global heading and $\theta_T$, the angle of the displacement vector, is given by $\theta_T = \operatorname{atan2}( {}^W \Delta y,{}^W \Delta x)$.
+       
+\end{minipage}
+\end{figure}
+
+
+
+Although Section~\ref{sec:lookahead_point_approximation} defines the lookahead point to lie at a selected distance $L$ from the robot's position, the resulting point is approximated rather than precisely calculated. Consequently, $\|\Delta\mathbf{r}\| = L$ is not guaranteed, and the magnitude of the displacement vector is instead calculated explicitly, allowing the Pure Pursuit algorithm to function correctly despite the approximation error.
+
+
+
+The Pure Pursuit algorithm evaluates the steering curvature $\kappa_s$ of the circular arc, tangent to the robot's heading, that connects the robot to the target point. With $\mathbf{O}$ denoting the center and $r$ the radius of this arc, the resulting configuration (Figure~\ref{fig:pure_pursuit}) allows $r$ to be obtained geometrically, and the steering curvature to be derived as its reciprocal. 
+
+
+
+\begin{figure}[H]
+\begin{minipage}{0.5\textwidth}
+ If $\mathbf{R} = (x_R,y_R)$ denotes the robot's position, then $\overline{\mathbf{O}\mathbf{R}} = \overline{\mathbf{O}\mathbf{T}} =r$ and, based on the geometry, applying the Pythagorean theorem yields
+\[
+{{}^R\Delta x}^2 + (r-{}^R\Delta y)^2 = r^2
+\]
+
+From this, expanding the squared difference and canceling the common $r^2$ terms gives
+\[
+{{}^R\Delta x}^2 - 2r\,{}^R\Delta y + {{}^R\Delta y}^2  = 0
+\]
+
+Additionally, squaring and summing the previously derived expressions for ${}^R\Delta x$ and $ {}^R\Delta y$ gives ${{}^R\Delta x}^2 + {{}^R\Delta y}^2 = \| \Delta \mathbf{r} \| ^2$. Substituting this into the above expression and solving for $r$ results in
+\[
+r = \frac{\|\Delta\mathbf{r}\|^2}{2{}^R\Delta y}
+\]
+which matches the standard Pure Pursuit radius formula \cite{coulter1992pure}.
+
+\end{minipage}
+\hfill
+\begin{minipage}{0.45\textwidth}
+\centering
+\begin{tikzpicture}[scale=0.45, >={Stealth}]
+
+% Defining Variables
+\def\targetX{6}
+\def\targetY{12}
+\def\robotAngle{30}
+\pgfmathsetmacro{\targetDistance}{sqrt(\targetX*\targetX + \targetY*\targetY)}
+
+% Target Point
+\pgfmathsetmacro{\robotFrameTargetX}{cos(atan2(\targetY,\targetX) - \robotAngle) * sqrt(\targetX*\targetX + \targetY*\targetY)}
+\pgfmathsetmacro{\robotFrameTargetY}{sin(atan2(\targetY,\targetX) - \robotAngle) * sqrt(\targetX*\targetX + \targetY*\targetY)}
+\draw[black,thick] (0,0) -- (\robotFrameTargetX,\robotFrameTargetY);
+\filldraw (\robotFrameTargetX,\robotFrameTargetY) circle (0.2) node[above right]{$\mathbf{T}$};
+
+% Relative x Displacement
+\draw[black,thick,dashed] (0,\robotFrameTargetY) -- (\robotFrameTargetX,\robotFrameTargetY);
+\node at (0.4*\robotFrameTargetX,\robotFrameTargetY) [above]{${}^R \Delta x$};
+
+% Relative y Displacement
+\draw[black,thick,dashed] (\robotFrameTargetX,0) -- (\robotFrameTargetX,\robotFrameTargetY);
+\node at (\robotFrameTargetX,0.5*\robotFrameTargetY) [right]{${}^R \Delta y$};
+
+% Axis
+\draw[black, thick, ->] (0,0) -- (1.2*\robotFrameTargetX , 0);
+\draw[black, thick, ->] (0,0) -- (0 , 2.2*\robotFrameTargetY);
+
+% Arc 
+\pgfmathsetmacro{\radius}{ (\targetX*\targetX + \targetY*\targetY) / (2*\robotFrameTargetY)}
+\pgfmathsetmacro{\circleAngle}{atan2(\robotFrameTargetX , \radius-\robotFrameTargetY) - 90}
+\filldraw (0,\radius) circle (0.2) node [above right]{$\mathbf{O}$};
+\draw[black, thick] (0,\radius) -- (\robotFrameTargetX,\robotFrameTargetY);
+\draw[very thick] (0,0) arc (-90:\circleAngle:\radius);
+
+% Robot and Trajectory Vector   
+\begin{scope}[rotate=-90]
+\draw[black,very thick,->] (0,0) -- (0,3.5);
+\filldraw[color=red!70, fill=red!5, very thick](-1,-1) rectangle (1,1);
+\draw[fill=black] (-1.3, 0.6) rectangle (-1, -0.6);
+\draw[fill=black] (1.3, 0.6) rectangle (1, -0.6);
+\draw[fill=gray!30, draw=gray!80] (0, 0.6) circle (0.2);
+\end{scope}
+
+\end{tikzpicture}
+\caption{Geometric Configuration of the Pure Pursuit Algorithm}
+\label{fig:pure_pursuit}
+\end{minipage}
+\end{figure}
+
+
+
+For PySplanner, the formula is further simplified by substituting ${}^R\Delta y = \|\Delta\mathbf{r}\|\sin(\theta_T-\psi)$, and finally, the curvature is obtained as the reciprocal of the radius
+\[
+\kappa_s = \frac{1}{r} = \frac{2\sin{(\theta_T - \psi)}}{\|\Delta\mathbf{r}\|}
+\]
+where $\kappa_s$ is undefined when $\|\Delta\mathbf{r}\|=0$, implying that the target point coincides with the robot's position. The absolute value is not taken since the signed curvature indicates the steering direction, positive when the target is to the left of the robot's heading and negative when it is to the right.
+
+
+
+
+
+
+
+
+
+
+\section{Path Curvature Evaluation}
+\label{sec:path_curvature}
+To ensure smooth and efficient path following, the robot's speed is adjusted based on the curvature of the path (Section~\ref{sec:speed_control}). The curvature is calculated at the lookahead point rather than the robot's current position. This provides a wider time window for speed adjustment and avoids an additional point calculation, since the lookahead point is already determined in Section~\ref{sec:lookahead_point_approximation}. Given that the path is defined by the function $\mathbf{p}(\tau) = (x(\tau),y(\tau))$ (Section~\ref{sec:spline_formulation}), the curvature is evaluated, by applying the chain rule, as the ratio of the derivatives of the tangent angle $\phi$ and arc length $s$ with respect to $\tau$, giving
+\[
+\kappa_p = \frac{d\phi/d\tau}{ds/d\tau} = \frac{d\phi}{ds}
+\]
+where $d\phi/d\tau$ and $ds/d\tau$ are derived separately before being combined into a single expression.
+
+
+
+The tangent angle $\phi$ at $\mathbf{p}(\tau_L)$ equals the angle of the velocity vector $\mathbf{p}'(\tau_L)$ and therefore $\phi = \arctan\left(\frac{y'(\tau_L)}{x'(\tau_L)}\right)$. Differentiating this expression with respect to $\tau$ using the chain and quotient rules yields
+\[
+\frac{d\phi}{d \tau} = \frac{x'y'' - y'x''}{{x'}^2 + {y'}^2}
+\]
+where $x = x(\tau_L)$ and $y = y(\tau_L)$, a shorthand adopted for the remainder of this section for notational clarity. The arc length rate of change is given by the magnitude of the velocity vector $\|\mathbf{p}'(\tau_L)\|$ and, since $\mathbf{p}'(\tau_L)=(x',y')$ (Section~\ref{sec:spline_formulation}), the magnitude follows from the standard Euclidean norm as
+\[
+\frac{ds}{d \tau} = \| \mathbf{p}'(\tau_L) \| = \sqrt{{x'}^2 + {y'}^2}
+\] 
+
+
+
+For PySplanner, the curvature is kept unsigned since only the magnitude of the curvature is relevant for speed adjustment. Taking the absolute value and substituting $d\phi/d\tau$ and $ds/d\tau$ into the previously derived ratio yields
+\[
+\kappa_p = \left| \frac{d\phi/d \tau}{ds/d \tau} \right| = \frac{|x'y'' - y'x''|}{\left({x'}^2 + {y'}^2\right)^{3/2}}
+\]
+where the curvature is undefined for $\|\mathbf{p}'(\tau_L)\| = 0$, a case addressed in detail in Section~\ref{sec:numerical_implementation}.
+
+
+
+
+
+
+
+
+
+
+\section{Speed Control}
+\label{sec:speed_control}
+For speed control, several variables must vary linearly with one another while remaining within prescribed bounds. For this purpose, linear interpolation is used, which ensures that each variable has equal fractional progress through its respective range. For two variables $a$, $b$ with ranges $[a_{\text{start}},a_{\text{end}}]$ and $[b_{\text{start}},b_{\text{end}}]$, this condition is expressed as
+\[
+\frac{a-a_{\text{start}}}{a_{\text{end}}-a_{\text{start}}} = \frac{b-b_{\text{start}}}{b_{\text{end}}-b_{\text{start}}}
+\]
+Without loss of generality, taking $b$ as the input variable and solving for the dependent variable $a$ yields
+\[
+a = a_{\text{start}} + (b-b_{\text{start}}) \frac{a_{\text{end}}-a_{\text{start}}}{b_{\text{end}}-b_{\text{start}}}
+\]
+which, for brevity, is denoted $\mathcal{I}\left( b;\ [b_{\text{start}}, b_{\text{end}}],\ [a_{\text{start}}, a_{\text{end}}] \right)$ in the remainder of this section. Inputs outside $[b_{\text{start}}, b_{\text{end}}]$ are clamped to the nearest bound, so that $a$ never leaves its range.
+
+
+
+In every control cycle, the magnitudes of the motor speeds are capped at a local maximum speed $u_{\text{loc}}$ to prevent excessive linear and angular speeds. However, a fixed cap would prevent the robot from maintaining higher speeds where conditions allow. The local maximum is therefore made dependent on the path and steering curvature, while accounting for acceleration and deceleration phases at the start and end of each route. For $V_{\min} \le u_\text{loc} \le V_{\max}$, the local maximum speed is
+\[
+u_\text{loc} = \min\left( u_\kappa, u_\text{acc}, u_\text{dec} \right)
+\]
+so that the most restrictive limit prevails. The variables $u_\kappa$, $u_{\text{acc}}$ and $u_{\text{dec}}$ are the speed limits imposed by the curvatures, the acceleration phase and the deceleration phase, respectively, given by
+\begin{align*}
+    u_{\kappa} &= \mathcal{I}\left( \kappa_{\text{eff}};\ [\kappa_{\min}, \kappa_{\max}],\ [V_{\max}, V_{\min}] \right) \\
+    u_\text{acc} &= \mathcal{I}\left( \tau_L;\ [\tau_a^s, \tau_a^e],\ [V_{\min}, V_{\max}] \right) \\
+    u_\text{dec} &= \mathcal{I}\left( \tau_L;\ [\tau_d^s, \tau_d^e],\ [V_{\max}, V_{\min}] \right)
+\end{align*}
+where $\kappa_{\text{eff}} = \max(\kappa_p , |\kappa_s|)$ is the combined curvature, and the bracketed ranges, which define the mapping of each interpolation, are user-defined.
+
+
+
+To travel along the Pure Pursuit arc of curvature $\kappa_s$ with the axle midpoint moving at linear speed $u$, the robot must have an angular velocity $\omega = u\,\kappa_s$, so that its ICC coincides with the arc center $\mathbf{O}$. Since both wheels rotate about $\mathbf{O}$ with the same angular velocity $\omega$, their linear speeds are given by $u_{R,L} = \omega\,r_{R,L}$~\cite{siegwart2011mobilerobots}. Under the adopted sign convention, the distances of the right and left wheels from $\mathbf{O}$ are $r + d_w/2$ and $r - d_w/2$, respectively, where $d_w$ is the track width. Dividing the two wheel speeds, substituting $r = 1/\kappa_s$ and cross-multiplying yields
+\begin{equation}
+  u_R\left(1 - \frac{\kappa_s d_w}{2}\right) = u_L\left(1 + \frac{\kappa_s d_w}{2}\right)  
+  \label{eq:speed_ratio}
+\end{equation}
+
+
+
+Let $u_{\beta} = \beta\, u_{\text{loc}}$ denote the base speed, with $\beta \in (0,1)$ a user-defined constant. The motor target speeds are then given by
+\[
+u_R^* = u_{\beta} \left(1 + \frac{\kappa_s d_w}{2}\right) \qquad
+u_L^* = u_{\beta} \left(1 - \frac{\kappa_s d_w}{2}\right)
+\]
+which satisfy Equation~\eqref{eq:speed_ratio}. Because the motor speeds are capped at $u_{\text{loc}}$ on each cycle, $\beta$ leaves headroom below this limit for the motors to increase or decrease their speeds during steering. However, the headroom provided by $\beta$ is sufficient only for gentle turns where $\beta \left(1 + |\kappa_s| d_w/2\right) \leq 1$, while in sharper turns the outer motor speed would still exceed the cap. For this reason, an additional scaling factor $c\in (0,1]$ is applied, giving
+\[
+u_R^* = c\,u_{\beta} \left(1 + \frac{\kappa_s d_w}{2}\right) \qquad
+u_L^* = c\,u_{\beta} \left(1 - \frac{\kappa_s d_w}{2}\right)
+\]
+which satisfy Equation~\eqref{eq:speed_ratio} for any value of $c$. This scaling factor takes effect only in sharper turns where $\beta \left(1 + |\kappa_s| d_w/2\right) > 1$, and is defined as 
+\[
+c = \min\left(1,\frac{1}{\beta \left(1 + \frac{|\kappa_s|d_w}{2}\right)}\right)
+\]
+
+
+
+Even though $\beta$ and $c$ appear to play similar roles, both are required. The headroom provided by $\beta$ allows both motors to change their speeds, distributing the steering effort evenly between them. Without $\beta$, the outer motor would already operate at the local cap during steering, so the entire speed difference would have to come from the inner motor. In contrast, $c$ ensures that when the steering demand exceeds the provided headroom, both motor speeds are scaled down together, preserving their ratio while keeping them within the cap.
+
+
+
+To prevent abrupt changes in motor speeds, the motor acceleration is limited to a user-defined maximum $a_{\max}$. Since the control loop runs at a fixed frequency $f_c$ (Section~\ref{sec:numerical_implementation}), the limit is converted into a per-cycle bound on the change in motor speed, given by
+\[
+\delta_u = \frac{a_{\max}}{f_c} 
+\]
+Using this per-cycle bound, a scaling factor that maintains the ratio of the two speed changes while bounding each within $\delta_u$ is defined as
+\[
+s_{\delta} = \min\left(1,\ \frac{\delta_u}{\max\left(|\Delta u_R|,\ |\Delta u_L|\right)}\right)
+\]
+with $s_\delta = 1$ when both changes vanish, where $\Delta u_R = u_R^* - u_R^{\text{cur}}$ and $\Delta u_L = u_L^* - u_L^{\text{cur}}$ are the differences between the target speeds and the current speeds. Finally, the applied motor speeds are given by
+\[
+u_R = u_R^{\text{cur}} + s_{\delta}\,\Delta u_R \qquad 
+u_L = u_L^{\text{cur}} + s_{\delta}\,\Delta u_L
+\]
+
+
+
+The lookahead distance $L$, defined in Section~\ref{sec:lookahead_point_approximation}, is scaled with the robot's speed. Specifically, higher speeds require a longer lookahead, whereas lower speeds call for a shorter one. The lookahead distance is therefore scaled with the robot's linear speed, which equals the axle midpoint speed, as
+\[
+L = \mathcal{I}(\frac{u_R + u_L}{2};\ [V_{\text{min}}, V_{\text{max}}] ,\ [L_{\min}, L_{\max}])
+\]
+where $L_{\min}$ and $L_{\max}$ are user-defined bounds and $u_R$, $u_L$ are the applied motor speeds. This concludes the speed control section.
+
+
+
+
+
+
+
+
+
+\section{Numerical Implementation}
+\label{sec:numerical_implementation}
+This section is on the works
+
+
+
+
+
+
+
+
+
+
+\section{Testing and Results}
+\label{sec:testing_and_results}
+This section is on the works
+
+
+
+
+
+
+
+
+
+
+\section*{Acknowledgments}
+This section is on the works
+
+\section*{Author Contributions}
+\textbf{\Antonis}: Conceptualization, Methodology, Formal analysis, Writing -- original draft, Writing -- review \& editing. \\
+\textbf{\Yoav}: Software (firmware integration and C optimization), Methodology, Validation. \\
+\textbf{\Dylan}: Software (web development and algorithm implementation), Investigation.
+
+\bibliographystyle{plain} 
+\bibliography{references} 
+
+
+
+
+
+
+
+
+
+
+\end{document}
